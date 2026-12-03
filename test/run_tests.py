@@ -2729,6 +2729,29 @@ def main():
                            for name in ("goose_init", "goose_exit", "goose_add"))
             checks.append(("build --shared --header", good, detail))
 
+            if tc.IS_MACOS and good:
+                # Link a C host, then move the pair away from the absolute
+                # build path. dyld must find the library beside the host.
+                host_src = gendir / "verbs_shared_host.c"
+                tc.write_text(host_src, '#include "verbs_shared.h"\n'
+                              'int main(int argc, char **argv) {\n'
+                              '    goose_init(argc, argv);\n'
+                              '    int sum = goose_add(20, 22);\n'
+                              '    goose_exit();\n'
+                              '    return sum != 42;\n'
+                              '}\n')
+                host = gendir / "verbs_shared_host"
+                ok, detail = cc.compile(host_src, host, libs=[shared_header_out],
+                                        extra=["-Wl,-rpath,@executable_path"])
+                if ok:
+                    moved = gendir / "relocated"
+                    moved.mkdir(exist_ok=True)
+                    shared_header_out.replace(moved / shared_header_out.name)
+                    host = host.replace(moved / host.name)
+                    code, out, err = tc.run_capture([host], cwd=gendir)
+                    ok, detail = code == 0, out + err
+                checks.append(("run relocated shared library host", ok, detail))
+
             # Without -o, the platform's normal shared-library spelling is used.
             default_src = gendir / "verbs_shared_default.goose"
             tc.write_text(default_src,

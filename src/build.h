@@ -178,6 +178,10 @@ struct Builder {
                     argv.push_back("-fPIC");
                 #endif
                 argv.push_back("-shared");
+                #ifdef __APPLE__
+                    argv.push_back("-install_name");
+                    argv.push_back(cat("@rpath/", filesystem::path(exe).filename().string()));
+                #endif
             } else {
                 #ifdef _WIN32
                     auto r = opts.dryrun ? ProcessResult {} : RunProcess({ tc.cc, "-dumpmachine" });
