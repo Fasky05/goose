@@ -22,7 +22,7 @@ jobs:
       - name: Check out exact contribution
         uses: actions/checkout@v4
         with:
-          ref: 711d8ccf9fb6e50eaf44716a29f5b2dffe94e41b
+          ref: ca724f5755cf3d06ebb0e7410b0fb3a62e425baf
           persist-credentials: false
       - name: Check out upstream baseline
         uses: actions/checkout@v4
