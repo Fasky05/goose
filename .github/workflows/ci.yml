@@ -10,6 +10,8 @@ jobs:
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - name: Verify upstream code and build Goose
         run: |
           git diff --exit-code 756766ce1262b499324c15560a0bd798a624348b -- src stdlib CMakeLists.txt cmake
