@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0107090d45d142d61e8fd2e3f31c5a7e40af8f2b
+          ref: 062a32b75cddb25e2e61bf235ef29eb567f7a4
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -22,21 +22,30 @@ jobs:
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           libasound2-dev libpulse-dev libaudio-dev libfribidi-dev libjack-dev libsndio-dev
-          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxtst-dev
-          libxss-dev libxkbcommon-dev libdrm-dev libgbm-dev libdbus-1-dev
+          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
+          libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libdbus-1-dev
           libibus-1.0-dev libudev-dev libthai-dev libpipewire-0.3-dev libwayland-dev
           libdecor-0-dev liburing-dev mesa-vulkan-drivers libvulkan1
       - name: Build and stage the release
         run: |
           git rev-parse HEAD
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGOOSE_BUILTIN_LIBS=all "-DGOOSE_VERSION=snapshot-0107090"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGOOSE_BUILTIN_LIBS=all "-DGOOSE_VERSION=snapshot-062a32b"
           cmake --build build --config Release --parallel 2
           python scripts/package_release.py --build build --config Release --out dist/goose
           mv build build-moved
+      - name: Test the staged release
+        shell: bash
+        run: |
+          python samples/run_samples.py --exe dist/goose/goose
+          if [ -e build/goose-home/pkg ]; then
+            echo "the release fetched packages it has compiled in:"
+            ls -R build/goose-home/pkg | head -20
+            exit 1
+          fi
       - name: Build and inspect the wheel
         run: |
           python -m pip install wheel packaging
-          python scripts/package_wheel.py --release dist/goose --version snapshot-0107090 --out dist/wheels
+          python scripts/package_wheel.py --release dist/goose --version snapshot-062a32b --out dist/wheels
           ls -lh dist/wheels
           python - <<'PY'
           import sys
