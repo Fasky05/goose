@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 39e3a18e2fdb29f95225a828c0a8ac6d9bf4a105
+          ref: 0107090d45d142d61e8fd2e3f31c5a7e40af8f2b
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -22,21 +22,21 @@ jobs:
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           libasound2-dev libpulse-dev libaudio-dev libfribidi-dev libjack-dev libsndio-dev
-          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
+          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxtst-dev
           libxss-dev libxkbcommon-dev libdrm-dev libgbm-dev libdbus-1-dev
           libibus-1.0-dev libudev-dev libthai-dev libpipewire-0.3-dev libwayland-dev
           libdecor-0-dev liburing-dev mesa-vulkan-drivers libvulkan1
       - name: Build and stage the release
         run: |
           git rev-parse HEAD
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGOOSE_BUILTIN_LIBS=all "-DGOOSE_VERSION=snapshot-39e3a18"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGOOSE_BUILTIN_LIBS=all "-DGOOSE_VERSION=snapshot-0107090"
           cmake --build build --config Release --parallel 2
           python scripts/package_release.py --build build --config Release --out dist/goose
           mv build build-moved
       - name: Build and inspect the wheel
         run: |
           python -m pip install wheel packaging
-          python scripts/package_wheel.py --release dist/goose --version snapshot-39e3a18 --out dist/wheels
+          python scripts/package_wheel.py --release dist/goose --version snapshot-0107090 --out dist/wheels
           ls -lh dist/wheels
           python - <<'PY'
           import sys
