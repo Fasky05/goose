@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 062a32b75cddb25e2e61bf235ef29eb567f7a4
+          ref: feat/351-linux-wheel-prototype
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
