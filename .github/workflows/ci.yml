@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1982db4de0c1c59aa9e0f67266eccb364f55dd10
+          ref: 270c99444735c7419f727d8afce6372e1fcd0c28
           persist-credentials: false
       - name: Build debug compiler
         run: |
@@ -42,3 +42,58 @@ jobs:
             grep -F "$(sed -n 's|^// error: ||p' "$bad")" /tmp/negative.log
           done
           echo "Integer-generic targeted checks passed"
+  grammar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 270c99444735c7419f727d8afce6372e1fcd0c28
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate and test parser and queries
+        run: |
+          python tree-sitter/build.py --check
+          mkdir -p /tmp/generated/tree-sitter/src/tree_sitter /tmp/generated/tree-sitter/queries/helix
+          cp tree-sitter/src/parser.c /tmp/generated/tree-sitter/src/
+          cp tree-sitter/src/tree_sitter/parser.h /tmp/generated/tree-sitter/src/tree_sitter/
+          cp tree-sitter/queries/helix/highlights.scm /tmp/generated/tree-sitter/queries/helix/
+          git diff --stat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-editor-files
+          path: /tmp/generated/
+          if-no-files-found: error
+  preserve-generated:
+    needs: [compiler, grammar]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 270c99444735c7419f727d8afce6372e1fcd0c28
+      - uses: actions/download-artifact@v4
+        with:
+          name: generated-editor-files
+          path: /tmp/generated/
+      - name: Save generated files to an isolated fork branch
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "270c99444735c7419f727d8afce6372e1fcd0c28"
+          test -z "$(git ls-remote --heads origin refs/heads/bench/201-generated)"
+          for f in tree-sitter/src/parser.c tree-sitter/src/tree_sitter/parser.h tree-sitter/queries/helix/highlights.scm; do
+            test -f "/tmp/generated/$f"
+            cp "/tmp/generated/$f" "$f"
+            git add "$f"
+          done
+          git diff --cached --stat
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Regenerate tree-sitter parser and editor highlights"
+          git push origin HEAD:refs/heads/bench/201-generated
+          git rev-parse HEAD
