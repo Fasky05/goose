@@ -225,8 +225,12 @@ jobs:
           import re
           from pathlib import Path
           raw = (Path(os.environ["RUNNER_TEMP"]) / "read-trace.txt").read_text()
-          large = [int(x) for x in re.findall(r"\) = (\d+)", raw) if int(x) > 65536]
-          assert large, "No read syscall exceeded the old 64 KiB chunk size"
+          reads = [int(x) for x in re.findall(r"\)\s*=\s*(\d+)\s*$", raw, re.MULTILINE)]
+          large = [n for n in reads if n > 65536]
+          print("Trace read calls:", len(reads), "largest", max(reads, default=0))
+          if not large:
+              print("Trace sample:", raw[:2500])
+              raise AssertionError("No read syscall exceeded the old 64 KiB chunk size")
           print("PASS direct path trace:", len(large), "reads larger than 64 KiB; largest", max(large))
           PY
             else
