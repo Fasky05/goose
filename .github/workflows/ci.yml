@@ -1,8 +1,14 @@
-# Manual-only validation of issue #102. This is not part of the contribution.
+# Isolated validation of issue #102. This is not part of the contribution.
 name: CI
 
 on:
   workflow_dispatch:
+  push:
+    branches: [bench/102-utf8-validation]
+
+concurrency:
+  group: utf8-benchmark-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -73,9 +79,9 @@ jobs:
               for i in 2000000 { buf.append(pattern); }
               var count = 0;
               var sum = 0;
-              let start = os::clock_ns();
+              let start = clock_ns();
               each_utf8(buf) { count += 1; sum += it; };
-              let elapsed = os::clock_ns() - start;
+              let elapsed = clock_ns() - start;
               print(name, " ", buf.len, " ", count, " ", sum, " ", elapsed);
           }
 
@@ -86,7 +92,15 @@ jobs:
           }
           GOOSE
           build-bench/goose build --cc clang -O2 --stdlib "$GITHUB_WORKSPACE/baseline-source/stdlib" -o "$RUNNER_TEMP/utf8-baseline" "$source"
+          cfile=$(find "$GOOSE_HOME/build/prog" -name utf8_bench.c -print -quit)
+          test -n "$cfile"
+          cp "$cfile" "$RUNNER_TEMP/utf8-baseline.c"
           build-bench/goose build --cc clang -O2 --stdlib "$GITHUB_WORKSPACE/stdlib" -o "$RUNNER_TEMP/utf8-candidate" "$source"
+          sha256sum "$RUNNER_TEMP/utf8-baseline.c" "$cfile"
+          if cmp -s "$RUNNER_TEMP/utf8-baseline.c" "$cfile"; then
+            echo "Baseline and candidate generated C are identical; verify stdlib selection." >&2
+            exit 1
+          fi
           python - <<'PY' | tee "$RUNNER_TEMP/utf8-benchmark.txt"
           import os
           import statistics
