@@ -1,154 +1,133 @@
-# Builds the compiler and runs the whole suite -- parse, roundtrip, typecheck,
-# error tests, Goose/native C at -O0 and -O2, targeted GS_DEBUG=1 tests, a
-# second C-front-end probe, the in-process TinyCC backend, and samples -- on
-# all three desktop platforms.
-# One additional Linux profile instruments the compiler and generated C;
-# sanitizer x platform x optimization x runtime mode is deliberately not a matrix.
-# The runners bring the compilers
-# the test script looks for: MSVC and its bundled clang on Windows, gcc and
-# clang on Ubuntu, Apple clang on macOS.
+# Manual-only validation of issue #102. This is not part of the contribution.
 name: CI
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
-# A newer push to the same branch makes the running job's answer stale.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
-  tree-sitter:
-    name: Tree-sitter grammar and editor queries
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Check grammar and queries
-        run: python tree-sitter/build.py --check
-      - name: Check generated parser and Helix highlights are current
-        run: git diff --exit-code -- tree-sitter/src/parser.c tree-sitter/src/tree_sitter/parser.h tree-sitter/queries/helix/highlights.scm
-
-  test:
-    name: ${{ matrix.os }} / baseline
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      # One platform failing is a result about that platform, not a reason to
-      # stop finding out about the others.
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-
-    steps:
-      # The gfx and physics packages are fetched from their own repositories
-      # by the configure below (GOOSE_BUILTIN_LIBS), submodules and all.
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-
-      # SDL3, built for the gfx package, needs the headers of what it can
-      # talk to (SDL's docs/README-linux.md, less OpenGL, which it is built
-      # without); with no window system at all the package builds nothing.
-      # Mesa's lavapipe is a Vulkan device with no GPU, for the gfx tests to
-      # run on.
-      - name: Install SDL build dependencies
-        if: runner.os == 'Linux'
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          libasound2-dev libpulse-dev libaudio-dev libfribidi-dev libjack-dev libsndio-dev
-          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
-          libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libdbus-1-dev
-          libibus-1.0-dev libudev-dev libthai-dev libpipewire-0.3-dev libwayland-dev
-          libdecor-0-dev liburing-dev mesa-vulkan-drivers libvulkan1
-
-      # CMAKE_BUILD_TYPE is what the single-config generators read and --config
-      # is what the Visual Studio generator reads; passing both builds Debug
-      # (asserts on) everywhere.
-      - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DGOOSE_BUILTIN_LIBS=all
-
-      - name: Build
-        run: cmake --build build --config Debug
-
-      # The samples and the standard library are kept as goose format
-      # writes them. On Linux only: a Windows checkout may have \r\n line
-      # breaks, which the formatter would report in every file.
-      - name: Check formatting
-        if: runner.os == 'Linux'
-        run: build/goose format --check samples stdlib
-
-      # The embedded runtime header (src/runtime_inline.h) is generated from
-      # src/runtime/ (`goose --gen-runtime-header`); anyone editing the
-      # runtime re-runs it and commits the result. Regenerate here and refuse
-      # a checkout whose copy drifted from the sources: the drift is caught
-      # in CI, not by whoever builds next.
-      - name: Check runtime header drift
-        if: runner.os == 'Linux'
-        run: |
-          build/goose --gen-runtime-header
-          git diff --exit-code -- src/runtime_inline.h \
-            || (echo "::error::src/runtime_inline.h drifted from src/runtime/. Run: goose --gen-runtime-header, then commit the header." && exit 1)
-
-      - name: Test
-        run: python test/run_tests.py --exe build/${{ runner.os == 'Windows' && 'Debug/goose.exe' || 'goose' }} --profile baseline --cc native --require-clang
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      # The VS Code extension's tests: its grammar, its reading of the
-      # compiler's diagnostics, and the language server over its own
-      # protocol, against the compiler just built.
-      - name: Test the VS Code extension
-        working-directory: vscode
-        env:
-          GOOSE_TEST_COMPILER: ${{ github.workspace }}/build/${{ runner.os == 'Windows' && 'Debug/goose.exe' || 'goose' }}
-        run: |
-          npm ci --no-audit --no-fund
-          npm test
-
-  sanitize:
-    name: Linux / ASan + UBSan
+  utf8:
+    name: UTF-8 regression and before/after native benchmark
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       CC: clang
       CXX: clang++
-      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
-      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-
     steps:
-      - uses: actions/checkout@v4
-
+      - name: Check out exact contribution
+        uses: actions/checkout@v4
+        with:
+          ref: 91b1a8ceddc8b946713102f4b7a2d3d2d74387cc
+          persist-credentials: false
+      - name: Check out exact upstream baseline
+        uses: actions/checkout@v4
+        with:
+          repository: aardappel/goose
+          ref: 6259e6baa51f3f733e1f8fdcba9dd123259e9aea
+          path: baseline-source
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+      - name: Build release compiler
+        run: |
+          git rev-parse HEAD
+          git -C baseline-source rev-parse HEAD
+          clang --version
+          lscpu
+          cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-bench --parallel 2
+          build-bench/goose version
+      - name: Check formatting and native/JIT UTF-8 fixtures
+        shell: bash
+        run: |
+          export GOOSE_HOME="$RUNNER_TEMP/goose-utf8-home"
+          build-bench/goose format --check stdlib/std.goose
+          for fixture in stdlib_each_utf8 stdlib_decode_utf8; do
+            source="test/stdlib/$fixture.goose"
+            expected="test/expected/$fixture.out"
+            build-bench/goose format --verify "$source"
+            for level in 0 2; do
+              app="$RUNNER_TEMP/$fixture-$level"
+              build-bench/goose build --cc clang "-O$level" -o "$app" "$source"
+              "$app" > "$app.out"
+              diff -u "$expected" "$app.out"
+              build-bench/goose run "-O$level" "$source" > "$app.jit.out"
+              diff -u "$expected" "$app.jit.out"
+              echo "PASS $fixture Goose -O$level native and JIT"
+            done
+          done
+      - name: Benchmark each_utf8 using the same compiler and both stdlibs
+        shell: bash
+        run: |
+          export GOOSE_HOME="$RUNNER_TEMP/goose-utf8-home"
+          source="$RUNNER_TEMP/utf8_bench.goose"
+          cat > "$source" <<'GOOSE'
+          import std;
+          import os;
 
-      # No builtin packages: this is the build that takes the no-gfx and
-      # no-physics paths, where those tests still typecheck and generate C.
-      # The sanitizer profile does not
-      # run the JIT, whose program is uninstrumented and outlives its own
-      # allocations.
+          fn measure(name: u8[:], pattern: u8[:]) {
+              var buf: u8[>..] = [];
+              for i in 2000000 { buf.append(pattern); }
+              var count = 0;
+              var sum = 0;
+              let start = os::clock_ns();
+              each_utf8(buf) { count += 1; sum += it; };
+              let elapsed = os::clock_ns() - start;
+              print(name, " ", buf.len, " ", count, " ", sum, " ", elapsed);
+          }
 
-      # Instrument the C++ compiler as well as the C it emits. -O1 keeps
-      # useful sanitizer stacks and compiler build time modest.
-      - name: Configure instrumented compiler
-        run: >-
-          cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=Debug
-          -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+          fn main() {
+              measure("ascii", "ASCII text abcXYZ");
+              measure("mixed", "Aé€你好😀");
+              measure("malformed", [0xE2, 0x82, 'a', 0xFF, 0xED, 0xA0, 0x80, 0xF0, 0x9F, 0x98, 'b']);
+          }
+          GOOSE
+          build-bench/goose build --cc clang -O2 --stdlib "$GITHUB_WORKSPACE/baseline-source/stdlib" -o "$RUNNER_TEMP/utf8-baseline" "$source"
+          build-bench/goose build --cc clang -O2 --stdlib "$GITHUB_WORKSPACE/stdlib" -o "$RUNNER_TEMP/utf8-candidate" "$source"
+          python - <<'PY' | tee "$RUNNER_TEMP/utf8-benchmark.txt"
+          import os
+          import statistics
+          import subprocess
+          from pathlib import Path
 
-      - name: Build instrumented compiler
-        run: cmake --build build-sanitize --parallel 2
+          root = Path(os.environ["RUNNER_TEMP"])
+          versions = ("baseline", "candidate")
+          samples = {v: {} for v in versions}
+          expected = None
 
-      - name: Test compiler, generated C, runtime lifecycle and samples
-        run: python test/run_tests.py --exe build-sanitize/goose --profile sanitize --cc clang
+          def run(v, record):
+              global expected
+              raw = subprocess.check_output([str(root / ("utf8-" + v))], text=True)
+              results = {}
+              timings = {}
+              for line in raw.splitlines():
+                  name, size, count, checksum, ns = line.split()
+                  results[name] = (int(size), int(count), int(checksum))
+                  timings[name] = int(ns) / 1e6
+              if set(results) != {"ascii", "mixed", "malformed"}:
+                  raise RuntimeError(f"missing workload: {raw}")
+              if expected is None:
+                  expected = results
+              elif results != expected:
+                  raise RuntimeError(f"decoding results differ: {results} != {expected}")
+              if record:
+                  for name, ms in timings.items():
+                      samples[v].setdefault(name, []).append(ms)
+                  print(v, timings, flush=True)
+
+          for v in versions:
+              run(v, False)
+          for i in range(7):
+              for v in versions if i % 2 == 0 else reversed(versions):
+                  run(v, True)
+          print("All byte counts, scalar counts and checksums matched:", expected)
+          print("Median native scan time (ms, seven interleaved runs):")
+          for name in sorted(expected):
+              before = statistics.median(samples["baseline"][name])
+              after = statistics.median(samples["candidate"][name])
+              print(f"{name:10s}: {before:.3f} -> {after:.3f} ms ({(after / before - 1) * 100:+.2f}%)")
+          PY
+          cat "$RUNNER_TEMP/utf8-benchmark.txt" >> "$GITHUB_STEP_SUMMARY"
