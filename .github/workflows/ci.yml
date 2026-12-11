@@ -29,6 +29,7 @@ jobs:
       - name: Build and stage the release
         run: |
           git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "062a32b75cddb25e2e61bf235ef29eb567f7f7a4"
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DGOOSE_BUILTIN_LIBS=all "-DGOOSE_VERSION=snapshot-062a32b"
           cmake --build build --config Release --parallel 2
           python scripts/package_release.py --build build --config Release --out dist/goose
