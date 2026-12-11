@@ -1,21 +1,39 @@
-name: Goose regression baseline (fork only)
+name: Verify exact Goose contribution commits (fork only)
 on:
   push:
     branches: [ci/batch-551-cli-baseline]
 permissions:
   contents: read
 jobs:
-  reproduce:
+  regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: result
+            sha: 3dfee954ca0b0a8f994b892289ea6d8e4f37ee9a
+          - case: diagnostics
+            sha: f4de08d1fa2e29c46ceb5b9584981a21b1d478a3
+          - case: format
+            sha: beccfbe820643583547a79fdacac0970f11750dc
+    name: ${{ matrix.case }} public CLI regression
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - name: Verify upstream code and build Goose
+          path: verifier
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          path: source
+      - name: Verify exact source and build Goose
+        working-directory: source
         run: |
-          git diff --exit-code 756766ce1262b499324c15560a0bd798a624348b -- src stdlib CMakeLists.txt cmake
+          test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+          git log -1 --format='%H %s'
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
           cmake --build build --parallel 2
-      - name: Reproduce the three bugs against unchanged upstream code
-        run: python3 .github/verify_batch_baseline.py build/goose
+      - name: Run regression through the public CLI
+        working-directory: source
+        run: python3 ../verifier/.github/verify_batch_candidate.py "${{ matrix.case }}"
