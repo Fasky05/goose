@@ -1,154 +1,237 @@
-# Builds the compiler and runs the whole suite -- parse, roundtrip, typecheck,
-# error tests, Goose/native C at -O0 and -O2, targeted GS_DEBUG=1 tests, a
-# second C-front-end probe, the in-process TinyCC backend, and samples -- on
-# all three desktop platforms.
-# One additional Linux profile instruments the compiler and generated C;
-# sanitizer x platform x optimization x runtime mode is deliberately not a matrix.
-# The runners bring the compilers
-# the test script looks for: MSVC and its bundled clang on Windows, gcc and
-# clang on Ubuntu, Apple clang on macOS.
+# Isolated file-read validation for issue 221. Do not merge this workflow upstream.
 name: CI
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
+  push:
+    branches: [bench/221-read-validation]
 
-# A newer push to the same branch makes the running job's answer stale.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: read-benchmark-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  tree-sitter:
-    name: Tree-sitter grammar and editor queries
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Check grammar and queries
-        run: python tree-sitter/build.py --check
-      - name: Check generated parser and Helix highlights are current
-        run: git diff --exit-code -- tree-sitter/src/parser.c tree-sitter/src/tree_sitter/parser.h tree-sitter/queries/helix/highlights.scm
-
-  test:
-    name: ${{ matrix.os }} / baseline
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      # One platform failing is a result about that platform, not a reason to
-      # stop finding out about the others.
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-
-    steps:
-      # The gfx and physics packages are fetched from their own repositories
-      # by the configure below (GOOSE_BUILTIN_LIBS), submodules and all.
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-
-      # SDL3, built for the gfx package, needs the headers of what it can
-      # talk to (SDL's docs/README-linux.md, less OpenGL, which it is built
-      # without); with no window system at all the package builds nothing.
-      # Mesa's lavapipe is a Vulkan device with no GPU, for the gfx tests to
-      # run on.
-      - name: Install SDL build dependencies
-        if: runner.os == 'Linux'
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          libasound2-dev libpulse-dev libaudio-dev libfribidi-dev libjack-dev libsndio-dev
-          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
-          libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libdbus-1-dev
-          libibus-1.0-dev libudev-dev libthai-dev libpipewire-0.3-dev libwayland-dev
-          libdecor-0-dev liburing-dev mesa-vulkan-drivers libvulkan1
-
-      # CMAKE_BUILD_TYPE is what the single-config generators read and --config
-      # is what the Visual Studio generator reads; passing both builds Debug
-      # (asserts on) everywhere.
-      - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DGOOSE_BUILTIN_LIBS=all
-
-      - name: Build
-        run: cmake --build build --config Debug
-
-      # The samples and the standard library are kept as goose format
-      # writes them. On Linux only: a Windows checkout may have \r\n line
-      # breaks, which the formatter would report in every file.
-      - name: Check formatting
-        if: runner.os == 'Linux'
-        run: build/goose format --check samples stdlib
-
-      # The embedded runtime header (src/runtime_inline.h) is generated from
-      # src/runtime/ (`goose --gen-runtime-header`); anyone editing the
-      # runtime re-runs it and commits the result. Regenerate here and refuse
-      # a checkout whose copy drifted from the sources: the drift is caught
-      # in CI, not by whoever builds next.
-      - name: Check runtime header drift
-        if: runner.os == 'Linux'
-        run: |
-          build/goose --gen-runtime-header
-          git diff --exit-code -- src/runtime_inline.h \
-            || (echo "::error::src/runtime_inline.h drifted from src/runtime/. Run: goose --gen-runtime-header, then commit the header." && exit 1)
-
-      - name: Test
-        run: python test/run_tests.py --exe build/${{ runner.os == 'Windows' && 'Debug/goose.exe' || 'goose' }} --profile baseline --cc native --require-clang
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      # The VS Code extension's tests: its grammar, its reading of the
-      # compiler's diagnostics, and the language server over its own
-      # protocol, against the compiler just built.
-      - name: Test the VS Code extension
-        working-directory: vscode
-        env:
-          GOOSE_TEST_COMPILER: ${{ github.workspace }}/build/${{ runner.os == 'Windows' && 'Debug/goose.exe' || 'goose' }}
-        run: |
-          npm ci --no-audit --no-fund
-          npm test
-
-  sanitize:
-    name: Linux / ASan + UBSan
+  read:
+    name: Direct file read regressions and before/after benchmark
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       CC: clang
       CXX: clang++
-      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
-      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-
     steps:
-      - uses: actions/checkout@v4
-
+      - name: Check out exact contribution
+        uses: actions/checkout@v4
+        with:
+          ref: da4c0915e47eda6481accad5ac6725e8e628f399
+          persist-credentials: false
+      - name: Check out upstream baseline
+        uses: actions/checkout@v4
+        with:
+          repository: aardappel/goose
+          ref: 6259e6baa51f3f733e1f8fdcba9dd123259e9aea
+          path: baseline-source
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+      - name: Build both release compilers
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          git -C baseline-source rev-parse HEAD
+          clang --version
+          lscpu
+          cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-bench --parallel 2
+          cmake -S baseline-source -B build-baseline -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-baseline --parallel 2
+          build-bench/goose version
+          build-baseline/goose version
+          candidate_rt=$(build-bench/goose version | sed -E 's/.*\(runtime ([^)]+)\).*/\1/')
+          baseline_rt=$(build-baseline/goose version | sed -E 's/.*\(runtime ([^)]+)\).*/\1/')
+          test "$candidate_rt" != "$baseline_rt"
+      - name: Check header drift and native/JIT file-read fixtures
+        shell: bash
+        run: |
+          export GOOSE_HOME="$RUNNER_TEMP/goose-read-candidate"
+          build-bench/goose --gen-runtime-header
+          git diff --exit-code -- src/runtime_inline.h
+          for fixture in stdlib_os stdlib_os_read_file_range; do
+            source="test/stdlib/$fixture.goose"
+            expected="test/expected/$fixture.out"
+            build-bench/goose format --verify "$source"
+            for level in 0 2; do
+              app="$RUNNER_TEMP/$fixture-$level"
+              build-bench/goose build --cc clang "-O$level" -o "$app" "$source"
+              "$app" > "$app.out"
+              diff -u "$expected" "$app.out"
+              build-bench/goose run "-O$level" "$source" > "$app.jit.out"
+              diff -u "$expected" "$app.jit.out"
+              echo "PASS $fixture Goose -O$level native and JIT"
+            done
+          done
+      - name: Verify nonseekable stream and actual stack overflow
+        shell: bash
+        run: |
+          export GOOSE_HOME="$RUNNER_TEMP/goose-read-candidate"
+          source="$RUNNER_TEMP/read_probe.goose"
+          cat > "$source" <<'GOOSE'
+          import os;
+          fn main() {
+              let a = args();
+              var out: u8[>..] = [];
+              out.append("P");
+              let ok = read_file(a[1], out);
+              var same = true;
+              for b, i in out[1..] {
+                  if b != (i % 256) as u8 { same = false; break; }
+              }
+              print(ok, " ", out.len, " ", same, " ", out[0] == 'P');
+          }
+          GOOSE
+          build-bench/goose build --cc clang -O2 -o "$RUNNER_TEMP/read-probe" "$source"
+          build-bench/goose build --cc clang -O2 --stack-reserve 128K -o "$RUNNER_TEMP/read-overflow" "$source"
+          python - <<'PY'
+          import os
+          import subprocess
+          import threading
+          from pathlib import Path
 
-      # No builtin packages: this is the build that takes the no-gfx and
-      # no-physics paths, where those tests still typecheck and generate C.
-      # The sanitizer profile does not
-      # run the JIT, whose program is uninstrumented and outlives its own
-      # allocations.
+          root = Path(os.environ["RUNNER_TEMP"])
+          fifo = root / "read-probe.fifo"
+          os.mkfifo(fifo)
+          data = bytes(range(256)) * 513
+          def write():
+              with fifo.open("wb") as f:
+                  f.write(data)
+          writer = threading.Thread(target=write, daemon=True)
+          writer.start()
+          r = subprocess.run([str(root / "read-probe"), str(fifo)],
+                             capture_output=True, text=True, timeout=30)
+          writer.join(timeout=30)
+          assert r.returncode == 0 and r.stdout.strip() == f"true {len(data)+1} true true", r
+          assert not writer.is_alive()
+          print("PASS FIFO (>64 KiB): complete bytes and prefix")
+          large = root / "read-overflow.bin"
+          large.write_bytes(bytes(range(256)) * 8192)
+          r = subprocess.run([str(root / "read-overflow"), str(large)],
+                             capture_output=True, text=True, timeout=30)
+          assert r.returncode == 1 and "data stack overflow" in r.stderr, r
+          print("PASS insufficient data stack: normal overflow diagnostic")
+          PY
+      - name: Benchmark actual optimized native reads
+        shell: bash
+        run: |
+          source="$RUNNER_TEMP/read_bench.goose"
+          cat > "$source" <<'GOOSE'
+          import os;
 
-      # Instrument the C++ compiler as well as the C it emits. -O1 keeps
-      # useful sanitizer stacks and compiler build time modest.
-      - name: Configure instrumented compiler
-        run: >-
-          cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=Debug
-          -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+          fn verify(out: u8[:], offset: i64, count: i64) {
+              assert(out.len == count + 1 && out[0] == 'P');
+              for i in count { assert(out[i + 1] == ((i + offset) % 256) as u8); }
+          }
 
-      - name: Build instrumented compiler
-        run: cmake --build build-sanitize --parallel 2
+          fn main() {
+              let a = args();
+              let path = a[1];
+              let mode = a[2];
+              var out: u8[>..] = [];
+              if mode == "small" {
+                  let start = clock_ns();
+                  for i in 2000 {
+                      out.clear();
+                      out.append("P");
+                      assert(read_file(path, out));
+                      assert(out.len == 4097);
+                  }
+                  let elapsed = clock_ns() - start;
+                  verify(out, 0, 4096);
+                  print("0 ", elapsed, " ", out.len);
+                  return;
+              }
+              var offset = 0;
+              var count = 134217728;
+              if mode == "range" { offset = 123; count = 67108864; }
+              for p in 2 {
+                  out.clear();
+                  out.append("P");
+                  let start = clock_ns();
+                  if mode == "range" {
+                      assert(read_file(path, offset, count, out) == count);
+                  } else {
+                      assert(read_file(path, out));
+                  }
+                  let elapsed = clock_ns() - start;
+                  verify(out, offset, count);
+                  print(p, " ", elapsed, " ", out.len);
+              }
+          }
+          GOOSE
+          GOOSE_HOME="$RUNNER_TEMP/goose-read-baseline" build-baseline/goose build --cc clang -O2 -o "$RUNNER_TEMP/read-baseline" "$source"
+          GOOSE_HOME="$RUNNER_TEMP/goose-read-candidate" build-bench/goose build --cc clang -O2 -o "$RUNNER_TEMP/read-candidate" "$source"
+          python -u - <<'PY' | tee "$RUNNER_TEMP/read-benchmark.txt"
+          import os
+          import statistics
+          import subprocess
+          from pathlib import Path
 
-      - name: Test compiler, generated C, runtime lifecycle and samples
-        run: python test/run_tests.py --exe build-sanitize/goose --profile sanitize --cc clang
+          root = Path(os.environ["RUNNER_TEMP"])
+          large, small = root / "read-large.bin", root / "read-small.bin"
+          block = bytes(range(256)) * 4096
+          with large.open("wb") as f:
+              for _ in range(128):
+                  f.write(block)
+          small.write_bytes(block[:4096])
+          variants = ("baseline", "candidate")
+          modes = ("full", "range", "small")
+          samples = {}
+          def run(variant, mode, record):
+              path = small if mode == "small" else large
+              raw = subprocess.check_output([str(root / ("read-" + variant)), str(path), mode],
+                                            text=True, timeout=120)
+              lines = [tuple(map(int, line.split())) for line in raw.splitlines()]
+              expected_len = {"full": 134217729, "range": 67108865, "small": 4097}[mode]
+              assert len(lines) == (1 if mode == "small" else 2), raw
+              for i, (p, ns, size) in enumerate(lines):
+                  assert p == i and size == expected_len and ns > 0, raw
+                  kind = "2000 reads" if mode == "small" else ("fresh" if p == 0 else "reuse")
+                  if record:
+                      samples.setdefault((mode, kind, variant), []).append(ns / 1e6)
+              if record:
+                  print(variant, mode, [(p, round(ns / 1e6, 3), size) for p, ns, size in lines])
+          for mode in modes:
+              for variant in variants:
+                  run(variant, mode, False)
+          for i in range(7):
+              for mode in modes[i % len(modes):] + modes[:i % len(modes)]:
+                  for variant in variants if i % 2 == 0 else reversed(variants):
+                      run(variant, mode, True)
+          print("All files and ranges verified byte for byte, including the prefix.")
+          print("Median elapsed read times (ms, seven interleaved runs):")
+          for mode, kind in (("full", "fresh"), ("full", "reuse"),
+                             ("range", "fresh"), ("range", "reuse"), ("small", "2000 reads")):
+              before = statistics.median(samples[(mode, kind, "baseline")])
+              after = statistics.median(samples[(mode, kind, "candidate")])
+              print(f"{mode:5s} {kind:10s}: {before:.3f} -> {after:.3f} ms ({(after / before - 1) * 100:+.2f}%)")
+          PY
+          cat "$RUNNER_TEMP/read-benchmark.txt" >> "$GITHUB_STEP_SUMMARY"
+          if command -v strace >/dev/null; then
+            if strace -qq -s 0 -e trace=read -o "$RUNNER_TEMP/read-trace.txt" "$RUNNER_TEMP/read-candidate" "$RUNNER_TEMP/read-large.bin" range >/dev/null; then
+              python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          raw = (Path(os.environ["RUNNER_TEMP"]) / "read-trace.txt").read_text()
+          large = [int(x) for x in re.findall(r"\) = (\d+)", raw) if int(x) > 65536]
+          assert large, "No read syscall exceeded the old 64 KiB chunk size"
+          print("PASS direct path trace:", len(large), "reads larger than 64 KiB; largest", max(large))
+          PY
+            else
+              echo "strace could not run on this runner"
+            fi
+          else
+            echo "strace unavailable; direct-path syscall trace skipped"
+          fi
