@@ -319,6 +319,18 @@ inline void CodeGen::PushRootMembers(vector<string> &args, TypeExpr *t, string v
 inline void CodeGen::CollectSpecs() {
     for (auto sp : ast.fnspecs)
         if (sp->live && sp->body) livespecs.push_back(sp);
+    // A program with an export can be reentered from C before an extern
+    // returns (a toolkit calling a handler, qsort calling a comparator).
+    // The export wrapper enters at gs_sp 0 and reads stack tops from memory,
+    // so every frame above the extern must have published the tops it caches,
+    // or the callback allocates over their live data. That is what
+    // readsalltops does for gs_trim_memory. The runtime's own externs never
+    // call back, and a program with no export is left unchanged.
+    bool exports = false;
+    for (auto sf : ast.functions) exports |= sf->isexport;
+    if (exports)
+        for (auto sf : ast.functions)
+            if (sf->isextern && !ast.StdlibFile(sf->line.fileidx)) sf->readsalltops = true;
     // Names: suffix whenever the goose name maps to more than one live
     // spec (overloads or multiple specializations).
     map<string_view, int> namecount;
@@ -378,6 +390,13 @@ inline void CodeGen::CollectSpecs() {
             if (n->exprtype && n->exprtype->kind != TY_VOID && n->exprtype->kind != TY_FN &&
                 n->exprtype->kind != TY_GENERIC && NeedsStack(n->exprtype))
                 si.needssp = true;
+            // A declared variable is held on a data stack (BindLocal) even
+            // when no expression names it.
+            if (auto vd = Is<VarDecl>(n))
+                for (auto d : vd->defs)
+                    if (d->type && d->type->kind != TY_VOID && d->type->kind != TY_FN &&
+                        d->type->kind != TY_GENERIC)
+                        si.needssp |= NeedsStack(d->type);
             // A slice literal still constructs a fixed array to point at.
             if (auto al = Is<ArrayLit>(n); al && al->exprtype->kind == TY_SLICE &&
                 IsFix(al->exprtype->sub)) {
