@@ -4688,7 +4688,7 @@ The language's own functions:
 | `qput(v) -> bool`, `qget<T>() -> T`, `qget<T>(ms) -> T, bool`, `qpoll<T>() -> T, bool` | the typed queues (§11.2) |
 | `qlimit<T>(n)` | a queue's limit of messages (§11.2) |
 | `to_bytes(a) -> u8[>..]`, `to_bytes(a, out)` | an array's image (a varint byte count, then its element region), either fresh or appended to a growable `u8` array (§3.9, `design/serialization.md`) |
-| `bytes_of(a) -> u8[:]` | the element region alone, as a view: no copy, and never writable |
+| `bytes_of(a) -> const u8[:]` | the element region alone, as a view: no copy, and never writable |
 | `from_bytes<T[>..]>(b: u8[:]) -> T[>..], bool` | a *verified* array from an untrusted image; empty and `false` if it is not one. Also builds `T[>..<]` and the `T[]` family |
 | `embed_shader(path)` or `embed_shader(stage, source, …) -> const u8[:]` | compile-time GLSL compilation to a static shader blob; graphics extension, detailed in the implementation notes, section 3.14 |
 | `embed_file(path) -> const u8[:]` | the bytes of a file, read when the program is compiled, as a view of static data; `path` is a string literal (or a `let`/`const` global holding one), relative to the file with the call; each distinct file is read once |
@@ -5290,10 +5290,11 @@ compiler's own description, pass by pass and analysis by analysis, is
   stdout is left to the program. It runs on the compiler's main thread. The
   compiler reserves that thread's stack at 64 MB on Windows and macOS,
   where an executable's main thread gets 1 MB and 8 MB respectively by
-  default; on Linux it is the stack limit the process started with
-  (`ulimit -s`), as for an executable. The program's own C is the same for
-  both backends, and `-D` is written into that C rather than passed to a
-  backend so that this stays true. What differs is the runtime around it.
+  default; on Linux goose and a built executable each raise the soft
+  RLIMIT_STACK to that same 64 MB at process start, when the hard limit
+  allows it and the limit is not already higher. The program's own C is the
+  same for both backends, and `-D` is written into that C rather than passed
+  to a backend so that this stays true. What differs is the runtime around it.
   The in-process build compiles the whole runtime with the program. The
   file holds only the parts of the runtime that have to be inlined into the
   program and declares the rest; `goose --emit-runtime` writes that rest as

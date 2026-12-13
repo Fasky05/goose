@@ -394,7 +394,9 @@ fn position<T>(xs: T[:], v: T) -> i64 {
     return -1;
 }
 
-fn contains<T>(xs: T[:], v: T) -> bool { position(xs, v) >= 0 }
+// any rather than position(xs, v) >= 0, which would pass v on by value: a
+// non-fixed v, such as a string, is never copied implicitly (§4.1).
+fn contains<T>(xs: T[:], v: T) -> bool { any(xs) { it == v } }
 
 fn any<T, F>(xs: T[:]) -> bool {
     for x in xs { if F(x) { return true; } }
@@ -1178,9 +1180,10 @@ fn format_int<B>(out: B&, v: i64, base: i64, width: i64, padc: u8) {
 // ULEB128 (§3.6), the encoding an image's framing prefix uses
 // (docs/design/serialization.md): what to_bytes writes in front of an
 // array's bytes, so that a reader of a stream or a file can size its read
-// before it has the whole image.
+// before it has the whole image. A negative v goes out as its 64 bits, ten
+// bytes (`as!`, since that conversion changes the value on purpose).
 fn format_uleb(out: u8[>..]&, v: i64) {
-    var x = v as u64;
+    var x = v as! u64;
     loop {
         let b = (x & 0x7f) as u8;
         x >>= 7;
@@ -1190,7 +1193,8 @@ fn format_uleb(out: u8[>..]&, v: i64) {
 }
 
 // The ULEB128 at the front of s: its value and its byte count, or 0, 0 when
-// the bytes do not hold one (unterminated, or past the 64-bit range).
+// the bytes do not hold one (unterminated, or past the 64-bit range). Bit 63
+// comes back as the sign, as format_uleb wrote it (`as!` again).
 fn parse_uleb(s: u8[:]) -> i64, i64 {
     var v = 0 as u64;
     var shift = 0;
@@ -1200,7 +1204,7 @@ fn parse_uleb(s: u8[:]) -> i64, i64 {
         if shift > 63 || (shift == 63 && (b & 0x7e) != 0) { return 0, 0; }
         v |= (b & 0x7f) as u64 << shift;
         i++;
-        if b < 0x80 { return v as i64, i; }
+        if b < 0x80 { return v as! i64, i; }
         shift += 7;
     }
     return 0, 0;
@@ -1510,7 +1514,9 @@ fn compare(a: u8[:], b: u8[:]) -> i64 {
     return 0;
 }
 
-fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+fn is_space(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0b' || c == '\x0c'
+}
 
 // ASCII character classes, as C's <ctype.h> has them in the C locale: no
 // byte from 0x80 up is in any of them. They are declared into a namespace
