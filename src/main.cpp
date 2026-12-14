@@ -1655,15 +1655,14 @@ int Main(int argc, char **argv) {
         }
         else files.push_back(arg);
     }
-<<<<<<< HEAD
     if (splitoption && verb != "build") {
         fprintf(stderr, "--split is an option of goose build\n");
-=======
+        return 1;
+    }
     if (!depfile.empty() && (!verb.empty() || outname.empty() || files.size() != 1 ||
         multitest || forcejit || nocgen || tokens || parseonly || dump || dumpdocs ||
         !dumpfile.empty() || !shaderfile.empty())) {
         fprintf(stderr, "--depfile requires C output (-o out.c) for a single program\n");
->>>>>>> 5cd790d8 (Write Make and Ninja dependencies for generated C)
         return 1;
     }
     if (verbose || dryrun) ProgressPlain();
@@ -1981,7 +1980,6 @@ int Main(int argc, char **argv) {
         };
         if (!outfile.empty() && !nocgen) {
             auto out = assemble(!standalone);
-<<<<<<< HEAD
             auto write = [&](const string &path, const string &text) {
                 if (!WriteFileMakingDirs(path, text))
                     throw CompileError { cat("cannot write output file: ", path) };
@@ -2042,8 +2040,6 @@ int Main(int argc, char **argv) {
                     if (stats) fprintf(msgs, "split generated C into %zu units\n", n);
                 }
             }
-=======
->>>>>>> 5cd790d8 (Write Make and Ninja dependencies for generated C)
             // -g's map, beside the C a debugger finds through its
             // debug information (codegen_debugmap.h).
             string mapfile;
@@ -2058,8 +2054,6 @@ int Main(int argc, char **argv) {
                 if (!WriteFileMakingDirs(depfile, rule))
                     throw CompileError { cat("cannot write dependency file: ", depfile) };
             }
-            if (!WriteFileMakingDirs(outfile, out))
-                throw CompileError { cat("cannot write output file: ", outfile) };
             if (debuginfo) {
                 if (!WriteFileMakingDirs(mapfile, cg.DebugMap()))
                     throw CompileError { cat("cannot write output file: ", mapfile) };
